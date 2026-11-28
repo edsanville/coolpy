@@ -1,15 +1,24 @@
 from typing import *
 import sqlite3
 import os
-import pickle
 import datetime
 import logging
 from pathlib import Path
 from functools import wraps
+import pickle
+import hashlib
 
 F = TypeVar("F", bound=Callable[..., Any])
 
 log = logging.getLogger('cached_function')
+
+
+def encode(value: Any) -> bytes:
+    return pickle.dumps(value, protocol=4)
+
+
+def get_hash(value: Any) -> bytes:
+    return hashlib.sha256(encode(value)).digest()
 
 
 def init_db(name: str):
@@ -25,7 +34,7 @@ def init_db(name: str):
 def add_cache_entry(name: str, args: tuple, kwargs: dict, return_value: Any):
     cache = init_db(name)
     now_timestamp = int(datetime.datetime.now().timestamp())
-    cache.execute('insert or replace into cache (args, kwargs, return_value, timestamp) values (?, ?, ?, ?)', (pickle.dumps(args), pickle.dumps(kwargs), pickle.dumps(return_value), now_timestamp))
+    cache.execute('insert or replace into cache (args, kwargs, return_value, timestamp) values (?, ?, ?, ?)', (get_hash(args), get_hash(kwargs), encode(return_value), now_timestamp))
     cache.commit()
 
 
@@ -49,7 +58,7 @@ def cached_function(name: str | None=None, days=28.0) -> Callable[[F], F]:
         def cached_func(*args, **kwargs):
             log.debug(f'Checking cache for {name} with args={args} kwargs={kwargs}')
 
-            row = cache.execute('select return_value, timestamp from cache where args is ? and kwargs is ?', (pickle.dumps(args), pickle.dumps(kwargs))).fetchone()
+            row = cache.execute('select return_value, timestamp from cache where args is ? and kwargs is ?', (get_hash(args), get_hash(kwargs))).fetchone()
             cache.commit()
 
             now_timestamp = int(datetime.datetime.now().timestamp())
@@ -95,7 +104,7 @@ def is_cache_hit(name: str | None=None, days=28.0) -> Callable[[F], Callable[...
         def cached_func(*args, **kwargs):
             log.debug(f'Checking cache for {name} with args={args} kwargs={kwargs}')
 
-            row = cache.execute('select return_value, timestamp from cache where args is ? and kwargs is ?', (pickle.dumps(args), pickle.dumps(kwargs))).fetchone()
+            row = cache.execute('select return_value, timestamp from cache where args is ? and kwargs is ?', (get_hash(args), get_hash(kwargs))).fetchone()
             cache.commit()
 
             now_timestamp = int(datetime.datetime.now().timestamp())
